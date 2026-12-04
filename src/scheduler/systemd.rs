@@ -1,4 +1,4 @@
-//! `kitmux timer`: save on a schedule with a systemd user timer.
+//! Saving on a schedule with a systemd user timer (Linux).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,37 +6,47 @@ use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
 
-const NAME: &str = "kitmux-save";
+const NAME: &str = "tabmux-save";
+/// kitmux's timer, which `install` replaces.
+const OLD_NAME: &str = "kitmux-save";
 
 pub fn install(every: &str, keep: usize) -> Result<()> {
     validate_span(every)?;
-    let exe = std::env::current_exe().context("finding kitmux's own path")?;
+    let exe = std::env::current_exe().context("finding tabmux's own path")?;
     let exe = exe.canonicalize().unwrap_or(exe);
     let dir = unit_dir()?;
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     fs::write(dir.join(format!("{NAME}.service")), service_unit(&exe, keep))?;
     fs::write(dir.join(format!("{NAME}.timer")), timer_unit(every))?;
+    if dir.join(format!("{OLD_NAME}.timer")).exists() {
+        remove_units(&dir, OLD_NAME)?;
+        println!("removed kitmux's timer");
+    }
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "--now", &format!("{NAME}.timer")])?;
     println!("saving every {every} with {} (keeping {keep})", exe.display());
     println!(
-        "units are in {}; `kitmux timer status` shows the next run",
+        "units are in {}; `tabmux timer status` shows the next run",
         dir.display()
     );
     Ok(())
 }
 
 pub fn remove() -> Result<()> {
-    let dir = unit_dir()?;
-    let _ = systemctl(&["disable", "--now", &format!("{NAME}.timer")]);
+    remove_units(&unit_dir()?, NAME)?;
+    systemctl(&["daemon-reload"])?;
+    println!("timer removed; saved snapshots are kept");
+    Ok(())
+}
+
+fn remove_units(dir: &Path, name: &str) -> Result<()> {
+    let _ = systemctl(&["disable", "--now", &format!("{name}.timer")]);
     for ext in ["timer", "service"] {
-        let p = dir.join(format!("{NAME}.{ext}"));
+        let p = dir.join(format!("{name}.{ext}"));
         if p.exists() {
             fs::remove_file(&p).with_context(|| format!("removing {}", p.display()))?;
         }
     }
-    systemctl(&["daemon-reload"])?;
-    println!("timer removed; saved snapshots are kept");
     Ok(())
 }
 
@@ -61,7 +71,7 @@ pub fn status() -> Result<()> {
 
 fn systemctl(args: &[&str]) -> Result<()> {
     if !cfg!(target_os = "linux") {
-        bail!("kitmux timer uses systemd, which this system does not have");
+        bail!("tabmux timer uses systemd on Linux, which this system does not have");
     }
     let status = Command::new("systemctl")
         .arg("--user")
@@ -83,7 +93,7 @@ fn unit_dir() -> Result<PathBuf> {
 }
 
 /// A systemd time span, such as `1h`, `30min`, or `2h 30min`.
-fn validate_span(span: &str) -> Result<()> {
+pub fn validate_span(span: &str) -> Result<()> {
     let ok = !span.trim().is_empty()
         && span.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
         && span.chars().next().is_some_and(|c| c.is_ascii_digit());
@@ -98,7 +108,7 @@ fn service_unit(exe: &Path, keep: usize) -> String {
     let exe = exe.display().to_string().replace('%', "%%").replace('"', "\\\"");
     format!(
         "[Unit]\n\
-         Description=Save kitty tabs and agent sessions (kitmux)\n\
+         Description=Save terminal tabs and agent sessions (tabmux)\n\
          \n\
          [Service]\n\
          Type=oneshot\n\
@@ -109,7 +119,7 @@ fn service_unit(exe: &Path, keep: usize) -> String {
 fn timer_unit(every: &str) -> String {
     format!(
         "[Unit]\n\
-         Description=Save kitty tabs and agent sessions every {every} (kitmux)\n\
+         Description=Save terminal tabs and agent sessions every {every} (tabmux)\n\
          \n\
          [Timer]\n\
          OnStartupSec={every}\n\
@@ -127,9 +137,9 @@ mod tests {
 
     #[test]
     fn writes_units() {
-        let s = service_unit(Path::new("/opt/kitmux 100%/kitmux"), 24);
+        let s = service_unit(Path::new("/opt/tabmux 100%/tabmux"), 24);
         assert!(
-            s.contains("ExecStart=\"/opt/kitmux 100%%/kitmux\" save --timer --keep 24\n"),
+            s.contains("ExecStart=\"/opt/tabmux 100%%/tabmux\" save --timer --keep 24\n"),
             "{s}"
         );
         let t = timer_unit("1h");

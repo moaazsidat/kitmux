@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "imux_version": "0.1.0",
+  "taken_at": "2026-01-02T03:04:05Z",
+  "hostname": "host",
+  "reason": "manual",
+  "process": { "pid": 9001, "start_time_us": 1767323045000000, "boot_id": "BOOT-1" },
+  "os_windows": [
+    {
+      "id": 100,
+      "is_active": true,
+      "tabs": [
+        {
+          "id": "1",
+          "title": "api",
+          "name": "api",
+          "is_active": true,
+          "split_tree": {
+            "type": "split",
+            "vertical": true,
+            "bias": 0.5,
+            "first": { "type": "leaf", "session_id": "S-1" },
+            "second": { "type": "leaf", "session_id": "S-2" }
+          },
+          "panes": [
+            {
+              "id": "S-1",
+              "title": "omp",
+              "cwd": "/Users/user/src/api",
+              "cmdline": ["/bin/zsh"],
+              "profile": "Default",
+              "cols": 90,
+              "rows": 44,
+              "is_focused": true,
+              "foreground": [{ "pid": 300, "cmdline": ["omp"], "cwd": "/Users/user/src/api" }],
+              "agent": {
+                "kind": "omp",
+                "session_id": "o-1",
+                "pid": 300,
+                "cmdline": ["omp"],
+                "env": [],
+                "resume": ["omp", "--resume", "o-1"]
+              }
+            },
+            {
+              "id": "S-2",
+              "title": "zsh",
+              "cwd": "/Users/user/src/api",
+              "cmdline": ["/bin/zsh"],
+              "profile": "Default",
+              "cols": 89,
+              "rows": 44,
+              "is_focused": false,
+              "foreground": [],
+              "agent": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "raw": { "pid": 9001, "windows": [] }
+}

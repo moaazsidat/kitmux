@@ -8,7 +8,7 @@ use std::path::Path;
 
 use super::args::{self, Flags};
 use super::{Adapter, ResumeOptions};
-use crate::procfs;
+use crate::platform;
 
 pub struct Agy;
 
@@ -67,7 +67,7 @@ impl Adapter for Agy {
     }
 
     fn session_id(&self, pid: u32) -> Option<String> {
-        procfs::open_files(pid).iter().find_map(|p| conversation_id_from(p))
+        platform::open_files(pid).iter().find_map(|p| conversation_id_from(p))
     }
 
     fn resume(&self, program: &[String], args: &[String], session_id: &str, _opts: ResumeOptions) -> Vec<String> {

@@ -1,0 +1,68 @@
+{
+  "format": 1,
+  "kitmux_version": "0.1.0",
+  "taken_at": "2026-01-02T03:04:05Z",
+  "hostname": "host",
+  "reason": "timer",
+  "instances": [
+    {
+      "socket": "unix:/tmp/kitty-100",
+      "process": { "pid": 100, "start_ticks": 12345, "boot_id": "boot-1" },
+      "os_windows": [
+        {
+          "id": 1,
+          "is_active": true,
+          "wm_class": "kitty",
+          "tabs": [
+            {
+              "id": 3,
+              "title": "web",
+              "name": "web",
+              "is_active": true,
+              "layout": "splits",
+              "layout_state": {
+                "pairs": { "one": 1, "two": 2, "bias": 0.6 },
+                "all_windows": {
+                  "window_groups": [
+                    { "id": 1, "window_ids": [4] },
+                    { "id": 2, "window_ids": [5] }
+                  ]
+                }
+              },
+              "windows": [
+                {
+                  "id": 4,
+                  "title": "claude",
+                  "cwd": "/home/user/src/web",
+                  "cmdline": ["/bin/zsh"],
+                  "is_focused": true,
+                  "foreground": [{ "pid": 200, "cmdline": ["claude"], "cwd": "/home/user/src/web" }],
+                  "user_vars": { "kitmux_tab_name": "web" },
+                  "agent": {
+                    "kind": "claude",
+                    "session_id": "c-1",
+                    "pid": 200,
+                    "cmdline": ["claude"],
+                    "env": [],
+                    "resume": ["claude", "--resume", "c-1"]
+                  }
+                },
+                {
+                  "id": 5,
+                  "title": "zsh",
+                  "cwd": "/home/user/src/web",
+                  "cmdline": ["/bin/zsh"],
+                  "is_focused": false,
+                  "foreground": [],
+                  "user_vars": { "kitmux_tab_name": "web" },
+                  "agent": null
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "raw": []
+    }
+  ]
+}

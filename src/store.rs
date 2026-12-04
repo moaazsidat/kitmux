@@ -1,9 +1,8 @@
 //! Where snapshots live: one JSON file each, named by when it was taken, in
-//! `$KITMUX_STATE_DIR`, else `$XDG_STATE_HOME/kitmux`, else `~/.local/state/kitmux`.
+//! `$TABMUX_STATE_DIR`, else `$XDG_STATE_HOME/tabmux`, else `~/.local/state/tabmux`.
 //!
-//! Snapshots record command lines and kitty's view of each window's
-//! environment, which can hold secrets, so the directory is private to the
-//! user.
+//! Snapshots record command lines and agent environment variables, which can
+//! hold secrets, so the directory and files are private to the user.
 
 use std::fs;
 use std::io::Write;
@@ -11,6 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
+use serde_json::Value;
 
 use crate::snapshot::Snapshot;
 
@@ -26,7 +26,47 @@ pub struct Entry {
 
 impl Store {
     pub fn open_default() -> Result<Store> {
-        Ok(Store::at(default_dir()?))
+        let root = state_dir()?;
+        let store = Store::at(root.clone());
+        if std::env::var_os("TABMUX_STATE_DIR").is_none() {
+            store.adopt_legacy(&root);
+        }
+        Ok(store)
+    }
+
+    /// Moves kitmux's and imux's snapshots in, the first time tabmux runs.
+    fn adopt_legacy(&self, root: &Path) {
+        if self.dir.exists() {
+            return;
+        }
+        let Some(parent) = root.parent() else {
+            return;
+        };
+        for old in ["kitmux", "imux"] {
+            let from = parent.join(old).join("snapshots");
+            let Ok(entries) = fs::read_dir(&from) else {
+                continue;
+            };
+            if fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&self.dir)
+                .is_err()
+            {
+                return;
+            }
+            let mut moved = 0;
+            for e in entries.flatten() {
+                if fs::rename(e.path(), self.dir.join(e.file_name())).is_ok() {
+                    moved += 1;
+                }
+            }
+            eprintln!(
+                "tabmux: moved {moved} {old} snapshots from {} to {}",
+                from.display(),
+                self.dir.display()
+            );
+        }
     }
 
     pub fn at(root: PathBuf) -> Store {
@@ -84,14 +124,14 @@ impl Store {
             }
             match load(&path) {
                 Ok(snapshot) => out.push(Entry { path, snapshot }),
-                Err(err) => eprintln!("kitmux: skipping {}: {err:#}", path.display()),
+                Err(err) => eprintln!("tabmux: skipping {}: {err:#}", path.display()),
             }
         }
         out.sort_by(|a, b| b.snapshot.taken_at.cmp(&a.snapshot.taken_at).then(b.path.cmp(&a.path)));
         Ok(out)
     }
 
-    /// Finds a snapshot by `latest`, by its number in `kitmux ls` (1 is the
+    /// Finds a snapshot by `latest`, by its number in `tabmux ls` (1 is the
     /// newest), or by path.
     pub fn resolve(&self, reference: &str) -> Result<Entry> {
         if reference == "latest" {
@@ -114,7 +154,7 @@ impl Store {
         }
         let path = PathBuf::from(reference);
         if !path.exists() {
-            bail!("no snapshot {reference:?}: give a path, a number from `kitmux ls`, or `latest`");
+            bail!("no snapshot {reference:?}: give a path, a number from `tabmux ls`, or `latest`");
         }
         Ok(Entry {
             snapshot: load(&path)?,
@@ -135,26 +175,30 @@ impl Store {
 
 pub fn load(path: &Path) -> Result<Snapshot> {
     let data = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let snap: Snapshot = serde_json::from_slice(&data).with_context(|| format!("parsing {}", path.display()))?;
-    if snap.format > crate::snapshot::FORMAT {
+    let v: Value = serde_json::from_slice(&data).with_context(|| format!("parsing {}", path.display()))?;
+    let format = v.get("format").and_then(Value::as_u64).unwrap_or(0);
+    if format > u64::from(crate::snapshot::FORMAT) {
         bail!(
-            "{} was written by a newer kitmux (format {}); upgrade kitmux to read it",
-            path.display(),
-            snap.format
+            "{} was written by a newer tabmux (format {format}); upgrade tabmux to read it",
+            path.display()
         );
     }
-    Ok(snap)
+    if format < 2 {
+        return crate::legacy::upgrade(v).with_context(|| format!("reading {}", path.display()));
+    }
+    serde_json::from_value(v).with_context(|| format!("parsing {}", path.display()))
 }
 
-fn default_dir() -> Result<PathBuf> {
-    if let Some(d) = std::env::var_os("KITMUX_STATE_DIR") {
+/// Where tabmux keeps its state.
+pub fn state_dir() -> Result<PathBuf> {
+    if let Some(d) = std::env::var_os("TABMUX_STATE_DIR") {
         return Ok(PathBuf::from(d));
     }
     if let Some(d) = std::env::var_os("XDG_STATE_HOME").filter(|d| !d.is_empty()) {
-        return Ok(PathBuf::from(d).join("kitmux"));
+        return Ok(PathBuf::from(d).join("tabmux"));
     }
     let home = std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?;
-    Ok(PathBuf::from(home).join(".local/state/kitmux"))
+    Ok(PathBuf::from(home).join(".local/state/tabmux"))
 }
 
 #[cfg(test)]
@@ -205,6 +249,28 @@ mod tests {
         s.format = crate::snapshot::FORMAT + 1;
         let path = dir.path().join("future.json");
         fs::write(&path, serde_json::to_vec(&s).unwrap()).unwrap();
-        assert!(load(&path).unwrap_err().to_string().contains("newer kitmux"));
+        assert!(load(&path).unwrap_err().to_string().contains("newer tabmux"));
+    }
+
+    #[test]
+    fn adopts_kitmux_and_imux_snapshots() {
+        let home = tempfile::tempdir().unwrap();
+        for (tool, fixture) in [
+            ("kitmux", include_str!("../tests/fixtures/kitmux-v1.json")),
+            ("imux", include_str!("../tests/fixtures/imux-v1.json")),
+        ] {
+            let dir = home.path().join(tool).join("snapshots");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{tool}.json")), fixture).unwrap();
+        }
+        let root = home.path().join("tabmux");
+        let store = Store::at(root.clone());
+        store.adopt_legacy(&root);
+        let all = store.list().unwrap();
+        assert_eq!(all.len(), 2);
+        let mut terminals: Vec<String> = all.iter().map(|e| e.snapshot.terminals()).collect();
+        terminals.sort();
+        assert_eq!(terminals, ["iterm2", "kitty"]);
+        assert!(!home.path().join("kitmux/snapshots/kitmux.json").exists());
     }
 }

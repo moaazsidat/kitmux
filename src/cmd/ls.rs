@@ -1,4 +1,4 @@
-//! `kitmux ls` and `kitmux show`: what has been saved.
+//! `tabmux ls` and `tabmux show`: what has been saved.
 
 use std::collections::BTreeMap;
 
@@ -22,9 +22,10 @@ pub fn list(json: bool) -> Result<()> {
                     "taken_at": e.snapshot.taken_at,
                     "reason": e.snapshot.reason,
                     "tabs": e.snapshot.tabs().count(),
-                    "windows": e.snapshot.windows().count(),
+                    "terminals": e.snapshot.instances.iter().map(|i| &i.terminal).collect::<Vec<_>>(),
+                    "panes": e.snapshot.panes().count(),
                     "agents": e.snapshot.agents().collect::<Vec<_>>(),
-                    "running": e.snapshot.of_running_kitty(),
+                    "running": e.snapshot.of_running_terminal(),
                 })
             })
             .collect();
@@ -32,29 +33,30 @@ pub fn list(json: bool) -> Result<()> {
         return Ok(());
     }
     if entries.is_empty() {
-        println!("no snapshots yet in {} — run `kitmux save`", store.dir().display());
+        println!("no snapshots yet in {} — run `tabmux save`", store.dir().display());
         return Ok(());
     }
     println!(
-        "{:>3}  {:<16}  {:>5}  {:>4}  {:>7}  {:<24}  {:<6}",
-        "#", "TAKEN", "AGE", "TABS", "WINDOWS", "AGENTS", "BY"
+        "{:>3}  {:<16}  {:>5}  {:<14}  {:>4}  {:>5}  {:<24}  {:<6}",
+        "#", "TAKEN", "AGE", "TERMINAL", "TABS", "PANES", "AGENTS", "BY"
     );
     for (i, e) in entries.iter().enumerate() {
         let s = &e.snapshot;
-        let note = if s.of_running_kitty() { "  (this kitty)" } else { "" };
+        let note = if s.of_running_terminal() { "  (running now)" } else { "" };
         println!(
-            "{:>3}  {:<16}  {:>5}  {:>4}  {:>7}  {:<24}  {:<6}{note}",
+            "{:>3}  {:<16}  {:>5}  {:<14}  {:>4}  {:>5}  {:<24}  {:<6}{note}",
             i + 1,
             s.taken_at.with_timezone(&Local).format("%Y-%m-%d %H:%M"),
             age(s),
+            s.terminals(),
             s.tabs().count(),
-            s.windows().count(),
+            s.panes().count(),
             agent_summary(s),
             s.reason,
         );
     }
     println!(
-        "\n{} snapshots in {}. `kitmux show <#>` for detail.",
+        "\n{} snapshots in {}. `tabmux show <#>` for detail.",
         entries.len(),
         store.dir().display()
     );
@@ -82,7 +84,8 @@ pub fn print_tree(entry: &Entry) {
     );
     for inst in &s.instances {
         let running = inst.process.as_ref().is_some_and(|p| p.is_running());
-        println!("kitty at {}{}", inst.socket, if running { " (running)" } else { "" });
+        let at = inst.socket.as_deref().map(|s| format!(" at {s}")).unwrap_or_default();
+        println!("{}{at}{}", inst.terminal, if running { " (running)" } else { "" });
         for (oi, o) in inst.os_windows.iter().enumerate() {
             println!("  os window {}{}", oi + 1, if o.is_active { " *" } else { "" });
             for (ti, t) in o.tabs.iter().enumerate() {
@@ -93,7 +96,7 @@ pub fn print_tree(entry: &Entry) {
                     if t.is_active { " *" } else { "" },
                     t.layout
                 );
-                for w in &t.windows {
+                for w in &t.panes {
                     let focus = if w.is_focused { "*" } else { " " };
                     let what = match &w.agent {
                         Some(a) => format!(

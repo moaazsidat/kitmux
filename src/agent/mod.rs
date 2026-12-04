@@ -1,4 +1,4 @@
-//! Coding agents kitmux knows how to resume.
+//! Coding agents tabmux knows how to resume.
 //!
 //! An adapter recognises its agent from a process's argv, finds the session
 //! that process is writing, and builds the command that resumes it. Adding an
@@ -11,9 +11,9 @@ mod omp;
 
 use serde::{Deserialize, Serialize};
 
-use crate::procfs;
+use crate::platform;
 
-/// An agent session found running in a window.
+/// An agent session found running in a pane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     /// Which adapter found it, e.g. `claude` or `omp`.
@@ -27,7 +27,7 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<String>,
     /// The command that resumes this session, as recorded at save time. Used
-    /// for an agent kind this build of kitmux does not know.
+    /// for an agent kind this build of tabmux does not know.
     pub resume: Vec<String>,
 }
 
@@ -98,9 +98,9 @@ impl Session {
 
 /// Every agent session running on the machine right now, by `(kind, id)`.
 pub fn running() -> Vec<Session> {
-    procfs::pids()
+    platform::pids()
         .into_iter()
-        .filter_map(|pid| detect(pid, &procfs::cmdline(pid)?))
+        .filter_map(|pid| detect(pid, &platform::cmdline(pid)?))
         .collect()
 }
 

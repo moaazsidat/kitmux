@@ -1,4 +1,4 @@
-//! What kitmux needs to know about processes, read from /proc.
+//! Process details on Linux, from /proc.
 //!
 //! Everything here answers "unknown" (None or empty) rather than failing: a
 //! process can exit between two reads, and one unreadable process must never
@@ -34,7 +34,7 @@ pub fn ppid(pid: u32) -> Option<u32> {
 
 /// When the process started, in clock ticks since boot. Together with the pid
 /// and boot id it names a process uniquely, even after its pid is reused.
-pub fn start_ticks(pid: u32) -> Option<u64> {
+pub fn start_time(pid: u32) -> Option<u64> {
     // Field 22 of stat is starttime; it is index 19 after the name.
     stat_fields(pid)?.get(19)?.parse().ok()
 }
@@ -48,6 +48,36 @@ pub fn boot_id() -> Option<String> {
             .trim()
             .to_string(),
     )
+}
+
+/// The process's working directory.
+pub fn cwd(pid: u32) -> Option<String> {
+    Some(
+        fs::read_link(format!("/proc/{pid}/cwd"))
+            .ok()?
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+/// The path of the process's executable.
+pub fn exe_path(pid: u32) -> Option<String> {
+    Some(
+        fs::read_link(format!("/proc/{pid}/exe"))
+            .ok()?
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+pub fn hostname() -> Option<String> {
+    let h = fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
+    Some(h.trim().to_string()).filter(|h| !h.is_empty())
+}
+
+/// The process table by tty, which only iTerm2 needs.
+pub fn all_entries() -> Vec<super::tty::ProcEntry> {
+    Vec::new()
 }
 
 /// The files the process has open.
@@ -87,7 +117,7 @@ mod tests {
         let me = std::process::id();
         assert!(cmdline(me).is_some());
         assert_eq!(ppid(me), Some(std::os::unix::process::parent_id()));
-        assert!(start_ticks(me).is_some());
+        assert!(start_time(me).is_some());
         assert!(pids().contains(&me));
     }
 }

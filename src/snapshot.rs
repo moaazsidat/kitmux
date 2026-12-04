@@ -1,28 +1,28 @@
-//! A snapshot: everything needed to rebuild kitty's tabs and resume the agents
-//! in them, plus kitty's own `ls` output verbatim, so nothing kitty reported
-//! is lost even if kitmux does not use it yet.
+//! A snapshot: everything needed to rebuild each terminal's windows, tabs, and
+//! split panes and resume the agents in them, plus each terminal's own report
+//! verbatim, so nothing it said is lost even if tabmux does not use it yet.
+//!
+//! The model is the same for every terminal. What only one terminal
+//! understands (kitty's layout state, iTerm2's profiles) rides along in fields
+//! the others leave empty.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::agent;
-use crate::kitty::{self, Client};
-use crate::procfs;
+use crate::layout::Split;
+use crate::platform;
 
-/// Bumped when a change would stop an older kitmux from reading a snapshot.
-pub const FORMAT: u32 = 1;
-
-/// The tab name `kitmux tab name` records, as a kitty user variable on the
-/// tab's windows. A tab's title is otherwise whatever its program last set, so
-/// only a name given this way is restored.
-pub const TAB_NAME_VAR: &str = "kitmux_tab_name";
+/// Bumped when a change would stop an older tabmux from reading a snapshot.
+/// Format 1 is kitmux's and imux's; see [`crate::legacy`].
+pub const FORMAT: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub format: u32,
-    #[serde(alias = "kit_version")]
-    pub kitmux_version: String,
+    /// The tabmux version that took it.
+    pub version: String,
     pub taken_at: DateTime<Utc>,
     #[serde(default)]
     pub hostname: Option<String>,
@@ -31,15 +31,19 @@ pub struct Snapshot {
     pub instances: Vec<Instance>,
 }
 
-/// One running kitty.
+/// One running terminal.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Instance {
-    pub socket: String,
-    /// The kitty process, when it could be identified.
+    /// `kitty` or `iterm2`.
+    pub terminal: String,
+    /// kitty's remote control address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket: Option<String>,
+    /// The terminal's process, when it could be identified.
     #[serde(default)]
     pub process: Option<ProcessIdentity>,
     pub os_windows: Vec<OsWindow>,
-    /// kitty's `ls` output, unmodified.
+    /// The terminal's own report, unmodified.
     pub raw: Value,
 }
 
@@ -47,7 +51,9 @@ pub struct Instance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessIdentity {
     pub pid: u32,
-    pub start_ticks: u64,
+    /// When it started, in the platform's own units.
+    #[serde(alias = "start_ticks", alias = "start_time_us")]
+    pub start: u64,
     pub boot_id: String,
 }
 
@@ -55,8 +61,8 @@ impl ProcessIdentity {
     pub fn of(pid: u32) -> Option<ProcessIdentity> {
         Some(ProcessIdentity {
             pid,
-            start_ticks: procfs::start_ticks(pid)?,
-            boot_id: procfs::boot_id()?,
+            start: platform::start_time(pid)?,
+            boot_id: platform::boot_id()?,
         })
     }
 
@@ -68,43 +74,55 @@ impl ProcessIdentity {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OsWindow {
-    pub id: u64,
+    pub id: String,
     pub is_active: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wm_class: String,
     pub tabs: Vec<Tab>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tab {
-    pub id: u64,
-    /// The title kitty showed. Informational: see [`TAB_NAME_VAR`].
+    pub id: String,
+    /// The title the terminal showed. Informational: only `name` is restored.
     pub title: String,
-    /// A name given with `kitmux tab name`, restored as the tab's title.
+    /// A name the tab was given, restored as its title.
     #[serde(default)]
     pub name: Option<String>,
     pub is_active: bool,
+    /// kitty's layout name; for iTerm2, a summary of the split tree.
     pub layout: String,
-    /// kitty's description of the layout, including a splits layout's tree.
+    /// How the tab is split, where that is known.
     #[serde(default)]
-    pub layout_state: Value,
-    pub windows: Vec<Window>,
+    pub split: Option<Split>,
+    /// What only this terminal understands, such as kitty's layout state.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub native: Value,
+    pub panes: Vec<Pane>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Window {
-    pub id: u64,
+pub struct Pane {
+    pub id: String,
     pub title: String,
     pub cwd: String,
-    /// What kitty started in the window, usually a shell.
+    /// What the terminal started in the pane, usually a shell.
     pub cmdline: Vec<String>,
     pub is_focused: bool,
+    /// iTerm2's profile name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile: String,
+    #[serde(default)]
+    pub cols: u32,
+    #[serde(default)]
+    pub rows: u32,
     /// What was running in it, outermost first.
     #[serde(default)]
     pub foreground: Vec<Process>,
-    #[serde(default)]
+    /// kitty's user variables.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub user_vars: Map<String, Value>,
-    /// The agent session running in the window, if any.
+    /// The agent session running in the pane, if any.
     #[serde(default)]
     pub agent: Option<agent::Session>,
 }
@@ -117,49 +135,38 @@ pub struct Process {
 }
 
 impl Snapshot {
-    /// Takes a snapshot of every kitty in `clients`. A kitty that fails to
-    /// answer is skipped with a warning rather than failing the snapshot.
-    pub fn capture(clients: &[Client], reason: &str) -> anyhow::Result<Snapshot> {
-        let mut instances: Vec<Instance> = Vec::new();
-        for c in clients {
-            match Instance::capture(c) {
-                Ok(i) => {
-                    // One kitty can be reachable on more than one socket.
-                    let dup = i.process.is_some() && instances.iter().any(|o| o.process == i.process);
-                    if !dup {
-                        instances.push(i);
-                    }
-                }
-                Err(e) => eprintln!("kitmux: skipping kitty at {}: {e:#}", c.addr),
-            }
-        }
-        anyhow::ensure!(!instances.is_empty(), "no kitty answered remote control");
-        Ok(Snapshot {
+    pub fn new(instances: Vec<Instance>, reason: &str) -> Snapshot {
+        Snapshot {
             format: FORMAT,
-            kitmux_version: env!("CARGO_PKG_VERSION").to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             taken_at: Utc::now(),
-            hostname: std::fs::read_to_string("/proc/sys/kernel/hostname")
-                .ok()
-                .map(|h| h.trim().to_string()),
+            hostname: platform::hostname(),
             reason: reason.to_string(),
             instances,
-        })
+        }
     }
 
     pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
         self.instances.iter().flat_map(|i| &i.os_windows).flat_map(|o| &o.tabs)
     }
 
-    pub fn windows(&self) -> impl Iterator<Item = &Window> {
-        self.tabs().flat_map(|t| &t.windows)
+    pub fn panes(&self) -> impl Iterator<Item = &Pane> {
+        self.tabs().flat_map(|t| &t.panes)
     }
 
     pub fn agents(&self) -> impl Iterator<Item = &agent::Session> {
-        self.windows().filter_map(|w| w.agent.as_ref())
+        self.panes().filter_map(|p| p.agent.as_ref())
     }
 
-    /// Whether this snapshot was taken of a kitty that is still running.
-    pub fn of_running_kitty(&self) -> bool {
+    /// The terminals in it, such as `kitty` or `kitty, iterm2`.
+    pub fn terminals(&self) -> String {
+        let mut kinds: Vec<&str> = self.instances.iter().map(|i| i.terminal.as_str()).collect();
+        kinds.dedup();
+        kinds.join(", ")
+    }
+
+    /// Whether this snapshot was taken of a terminal that is still running.
+    pub fn of_running_terminal(&self) -> bool {
         self.instances
             .iter()
             .filter_map(|i| i.process.as_ref())
@@ -167,26 +174,27 @@ impl Snapshot {
     }
 
     /// What a restore would rebuild, without ids, timestamps, or titles, so two
-    /// snapshots of an unchanged kitty compare equal.
+    /// snapshots of unchanged terminals compare equal.
     pub fn fingerprint(&self) -> Value {
         let tabs: Vec<Value> = self
             .tabs()
             .map(|t| {
-                let windows: Vec<Value> = t
-                    .windows
+                let panes: Vec<Value> = t
+                    .panes
                     .iter()
-                    .map(|w| {
+                    .map(|p| {
                         json!({
-                            "cwd": w.cwd,
-                            "agent": w.agent.as_ref().map(|a| (&a.kind, &a.session_id)),
+                            "cwd": p.cwd,
+                            "profile": p.profile,
+                            "agent": p.agent.as_ref().map(|a| (&a.kind, &a.session_id)),
                         })
                     })
                     .collect();
                 json!({
                     "name": t.name,
                     "layout": t.layout,
-                    "pairs": t.layout_state.get("pairs"),
-                    "windows": windows,
+                    "split": t.split.as_ref().map(Split::fingerprint),
+                    "panes": panes,
                 })
             })
             .collect();
@@ -194,136 +202,41 @@ impl Snapshot {
     }
 }
 
-impl Instance {
-    fn capture(client: &Client) -> anyhow::Result<Instance> {
-        let raw = client.ls()?;
-        let parsed = kitty::ls::parse(&raw)?;
-        // kitty is the parent of the process it starts in each window.
-        let process = parsed
-            .iter()
-            .flat_map(|o| &o.tabs)
-            .flat_map(|t| &t.windows)
-            .find_map(|w| procfs::ppid(w.pid))
-            .and_then(ProcessIdentity::of);
-        let os_windows = parsed.into_iter().map(OsWindow::from_ls).collect();
-        Ok(Instance {
-            socket: client.addr.to_string(),
-            process,
-            os_windows,
-            raw,
-        })
-    }
-}
-
-impl OsWindow {
-    fn from_ls(o: kitty::ls::OsWindow) -> OsWindow {
-        OsWindow {
-            id: o.id,
-            is_active: o.is_active || o.is_focused,
-            wm_class: o.wm_class,
-            tabs: o.tabs.into_iter().map(Tab::from_ls).collect(),
-        }
-    }
-}
-
 impl Tab {
-    fn from_ls(t: kitty::ls::Tab) -> Tab {
-        let windows: Vec<Window> = t.windows.into_iter().map(Window::from_ls).collect();
-        let name = windows
-            .iter()
-            .find_map(|w| w.user_vars.get(TAB_NAME_VAR)?.as_str().map(str::to_string))
-            .filter(|n| !n.is_empty());
-        Tab {
-            id: t.id,
-            title: t.title,
-            name,
-            is_active: t.is_active,
-            layout: t.layout,
-            layout_state: t.layout_state,
-            windows,
-        }
-    }
-
-    /// The window that had focus in this tab.
-    pub fn focused(&self) -> Option<&Window> {
-        self.windows.iter().find(|w| w.is_focused).or(self.windows.first())
+    /// The pane that had focus in this tab.
+    pub fn focused(&self) -> Option<&Pane> {
+        self.panes.iter().find(|p| p.is_focused).or(self.panes.first())
     }
 }
 
-impl Window {
-    fn from_ls(w: kitty::ls::Window) -> Window {
-        let foreground: Vec<Process> = w
-            .foreground_processes
-            .into_iter()
-            .map(|p| Process {
-                pid: p.pid,
-                cmdline: p.cmdline,
-                cwd: p.cwd,
-            })
-            .collect();
-        let agent = foreground.iter().find_map(|p| agent::detect(p.pid, &p.cmdline));
-        // An agent's own directory is where it must be resumed; the window's
-        // can differ if the shell moved since.
-        let cwd = agent
-            .as_ref()
-            .and_then(|a| foreground.iter().find(|p| p.pid == a.pid))
-            .map(|p| p.cwd.clone())
-            .filter(|c| !c.is_empty())
-            .unwrap_or(w.cwd);
-        Window {
-            id: w.id,
-            title: w.title,
-            cwd,
-            cmdline: w.cmdline,
-            is_focused: w.is_focused || w.is_active,
-            foreground,
-            user_vars: w.user_vars,
-            agent,
-        }
-    }
+/// The agent running among a pane's foreground processes, and the directory
+/// to resume it in: the agent's own, which can differ from the shell's.
+pub fn find_agent(foreground: &[Process]) -> (Option<agent::Session>, Option<String>) {
+    let agent = foreground.iter().find_map(|p| agent::detect(p.pid, &p.cmdline));
+    let cwd = agent
+        .as_ref()
+        .and_then(|a| foreground.iter().find(|p| p.pid == a.pid))
+        .map(|p| p.cwd.clone())
+        .filter(|c| !c.is_empty());
+    (agent, cwd)
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
 
-    /// A snapshot built from a canned `ls`, as kitty reports it. Paths and ids
-    /// are made up.
+    /// kitty's canned `ls` and iTerm2's canned query, as one snapshot. Paths
+    /// and ids are made up.
     pub fn fixture() -> Snapshot {
-        let raw: Value = serde_json::from_str(include_str!("../tests/fixtures/ls.json")).unwrap();
-        let os_windows = kitty::ls::parse(&raw)
-            .unwrap()
-            .into_iter()
-            .map(OsWindow::from_ls)
-            .collect();
-        Snapshot {
-            format: FORMAT,
-            kitmux_version: "0.0.0".into(),
-            taken_at: "2026-01-02T03:04:05Z".parse().unwrap(),
-            hostname: Some("host".into()),
-            reason: "manual".into(),
-            instances: vec![Instance {
-                socket: "unix:/tmp/kitty-100".into(),
-                process: None,
-                os_windows,
-                raw,
-            }],
-        }
-    }
-
-    #[test]
-    fn reads_kittys_ls() {
-        let s = fixture();
-        let tabs: Vec<&Tab> = s.tabs().collect();
-        assert_eq!(tabs.len(), 3);
-        assert_eq!(tabs[0].layout, "fat");
-        assert_eq!(tabs[1].name.as_deref(), Some("api"));
-        assert!(tabs[1].is_active);
-        assert_eq!(tabs[2].layout, "splits");
-        assert_eq!(s.windows().count(), 6);
-        let w = &tabs[1].windows[0];
-        assert_eq!(w.cwd, "/home/user/src/api");
-        assert!(w.is_focused);
+        let kitty = crate::terminal::kitty::capture::from_ls(
+            serde_json::from_str(include_str!("../tests/fixtures/kitty-ls.json")).unwrap(),
+        )
+        .unwrap();
+        let iterm = crate::terminal::iterm::capture::fixture();
+        let mut s = Snapshot::new(vec![kitty, iterm], "manual");
+        s.taken_at = "2026-01-02T03:04:05Z".parse().unwrap();
+        s.hostname = Some("host".into());
+        s
     }
 
     #[test]
@@ -332,10 +245,11 @@ pub mod tests {
         let mut b = fixture();
         b.taken_at = Utc::now();
         b.instances[0].os_windows[0].tabs[0].title = "something else".into();
-        b.instances[0].os_windows[0].tabs[0].windows[0].id = 999;
+        b.instances[0].os_windows[0].tabs[0].panes[0].id = "999".into();
+        b.instances[1].os_windows[0].tabs[0].panes[0].id = "OTHER".into();
         assert_eq!(a.fingerprint(), b.fingerprint());
 
-        b.instances[0].os_windows[0].tabs[0].windows[0].cwd = "/elsewhere".into();
+        b.instances[1].os_windows[0].tabs[0].panes[0].cwd = "/elsewhere".into();
         assert_ne!(a.fingerprint(), b.fingerprint());
     }
 
@@ -345,5 +259,6 @@ pub mod tests {
         let back: Snapshot = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.fingerprint(), s.fingerprint());
         assert_eq!(back.instances[0].raw, s.instances[0].raw);
+        assert_eq!(back.terminals(), "kitty, iterm2");
     }
 }

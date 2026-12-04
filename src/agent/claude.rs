@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use super::args::{self, Flags};
 use super::{Adapter, ResumeOptions};
-use crate::procfs;
+use crate::platform;
 
 pub struct Claude;
 
@@ -70,10 +70,10 @@ const FLAGS: Flags = Flags {
 
 impl Claude {
     fn config_dir(pid: u32) -> Option<PathBuf> {
-        if let Some(dir) = procfs::environ_var(pid, "CLAUDE_CONFIG_DIR") {
+        if let Some(dir) = platform::environ_var(pid, "CLAUDE_CONFIG_DIR") {
             return Some(PathBuf::from(dir));
         }
-        let home = procfs::environ_var(pid, "HOME").or_else(|| std::env::var("HOME").ok())?;
+        let home = platform::environ_var(pid, "HOME").or_else(|| std::env::var("HOME").ok())?;
         Some(PathBuf::from(home).join(".claude"))
     }
 }
@@ -93,7 +93,7 @@ impl Adapter for Claude {
     }
 
     fn env(&self, pid: u32) -> Vec<String> {
-        procfs::environ_var(pid, "CLAUDE_CONFIG_DIR")
+        platform::environ_var(pid, "CLAUDE_CONFIG_DIR")
             .map(|d| vec![format!("CLAUDE_CONFIG_DIR={d}")])
             .unwrap_or_default()
     }

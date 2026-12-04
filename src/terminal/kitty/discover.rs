@@ -2,7 +2,7 @@
 //!
 //! kitty appends `-<pid>` to a `listen_on` socket path unless the path already
 //! contains `{kitty_pid}`, so the configured path is a pattern rather than an
-//! address. kitmux is often run from outside any kitty window (a systemd timer),
+//! address. tabmux is often run from outside any kitty window (a systemd timer),
 //! where `KITTY_LISTEN_ON` is not set, so it reads `kitty.conf` and scans the
 //! usual socket directories as well.
 

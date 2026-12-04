@@ -9,7 +9,7 @@ use std::path::Path;
 
 use super::args::{self, Flags};
 use super::{Adapter, ResumeOptions};
-use crate::procfs;
+use crate::platform;
 
 pub struct Omp;
 
@@ -76,7 +76,7 @@ impl Adapter for Omp {
     }
 
     fn session_id(&self, pid: u32) -> Option<String> {
-        let mut sessions: Vec<_> = procfs::open_files(pid)
+        let mut sessions: Vec<_> = platform::open_files(pid)
             .into_iter()
             .filter_map(|p| Some((session_id_from(&p)?, mtime(&p))))
             .collect();

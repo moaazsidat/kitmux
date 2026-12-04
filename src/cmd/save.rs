@@ -1,32 +1,33 @@
-//! `kitmux save`: snapshot every running kitty.
+//! `tabmux save`: snapshot every running terminal.
 
 use anyhow::Result;
 
-use crate::kitty::discover;
 use crate::snapshot::Snapshot;
 use crate::store::Store;
+use crate::terminal::{self, Kind};
 
 pub struct Options {
     /// Run by the timer: say nothing when there is nothing to do, succeed when
-    /// no kitty is running, and skip a snapshot identical to the last.
+    /// no terminal is running, and skip a snapshot identical to the last.
     pub timer: bool,
     /// How many snapshots to keep.
     pub keep: usize,
 }
 
-pub fn run(socket: Option<&str>, opts: Options) -> Result<()> {
-    let clients = discover::find(socket)?;
-    if clients.is_empty() {
+pub fn run(only: Option<Kind>, socket: Option<&str>, opts: Options) -> Result<()> {
+    let instances = terminal::capture_all(only, socket)?;
+    if instances.is_empty() {
         if opts.timer {
             return Ok(());
         }
         anyhow::bail!(
-            "no kitty is reachable. kitmux needs remote control: add `allow_remote_control yes` \
-             and `listen_on unix:/tmp/kitty` to kitty.conf and restart kitty, or pass --socket"
+            "no terminal to save. tabmux saves kitty, which needs remote control: add \
+             `allow_remote_control yes` and `listen_on unix:/tmp/kitty` to kitty.conf and restart \
+             kitty, or pass --socket. On macOS it also saves iTerm2."
         );
     }
     let reason = if opts.timer { "timer" } else { "manual" };
-    let snap = Snapshot::capture(&clients, reason)?;
+    let snap = Snapshot::new(instances, reason);
     let store = Store::open_default()?;
 
     if opts.timer
@@ -41,7 +42,11 @@ pub fn run(socket: Option<&str>, opts: Options) -> Result<()> {
     if !opts.timer {
         let tabs = snap.tabs().count();
         let agents = snap.agents().count();
-        println!("saved {tabs} tabs and {agents} agent sessions to {}", path.display());
+        println!(
+            "saved {tabs} tabs and {agents} agent sessions from {} to {}",
+            snap.terminals(),
+            path.display()
+        );
     }
     Ok(())
 }
