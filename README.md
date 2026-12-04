@@ -4,7 +4,7 @@ Save and restore [kitty](https://sw.kovidgoyal.net/kitty/) tabs, layouts, and th
 sessions running in them.
 
 Restart your machine, or have it crash, and get every tab back where it was, with each
-Claude Code or omp conversation resumed in the tab it was in.
+Claude Code, omp, or Antigravity conversation resumed in the tab it was in.
 
 ```console
 $ kitmux save
@@ -91,6 +91,7 @@ A `snapshot` is a number from `kitmux ls`, `latest`, or a path to a snapshot fil
 |---|---|---|
 | [Claude Code](https://claude.com/claude-code) | `sessionId` in `<config dir>/sessions/<pid>.json` | `claude <flags> --resume <id>` |
 | omp | the session `.jsonl` the process holds open | `omp <flags> --resume <id>` (`--continue-turns`: `--restore`) |
+| [Antigravity CLI](https://antigravity.google) (`agy`) | the `presence/<id>.lock` the process holds open | `agy <flags> --conversation <id>` |
 
 The session ID comes from the running process, not from its command line. A session picked
 with `claude --resume` is restored correctly, and `CLAUDE_CONFIG_DIR` is carried over.

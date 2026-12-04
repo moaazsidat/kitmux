@@ -4,6 +4,7 @@
 //! that process is writing, and builds the command that resumes it. Adding an
 //! agent means adding one adapter to [`ADAPTERS`].
 
+mod agy;
 mod args;
 mod claude;
 mod omp;
@@ -58,7 +59,7 @@ pub trait Adapter: Sync {
     fn resume(&self, program: &[String], args: &[String], session_id: &str, opts: ResumeOptions) -> Vec<String>;
 }
 
-pub static ADAPTERS: &[&dyn Adapter] = &[&claude::Claude, &omp::Omp];
+pub static ADAPTERS: &[&dyn Adapter] = &[&claude::Claude, &omp::Omp, &agy::Agy];
 
 pub fn adapter(kind: &str) -> Option<&'static dyn Adapter> {
     ADAPTERS.iter().copied().find(|a| a.kind() == kind)
