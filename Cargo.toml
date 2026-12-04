@@ -1,10 +1,10 @@
 [package]
 name = "kitmux"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-description = "Save and restore kitty tabs, layouts, and the coding-agent sessions running in them"
+description = "Now tabmux: save and restore kitty tabs, layouts, and the coding-agent sessions running in them"
 license = "MIT"
-repository = "https://github.com/moaazsidat/kitmux"
+repository = "https://github.com/moaazsidat/tabmux"
 readme = "README.md"
 keywords = ["kitty", "terminal", "session", "claude", "restore"]
 categories = ["command-line-utilities"]

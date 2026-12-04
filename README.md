@@ -1,5 +1,9 @@
 # kitmux
 
+> **kitmux is now [tabmux](https://github.com/moaazsidat/tabmux)**, which does the same for kitty
+> and iTerm2. Install it with `cargo install tabmux`; it reads kitmux's snapshots and replaces
+> its timer. This crate gets no further updates.
+
 Save and restore [kitty](https://sw.kovidgoyal.net/kitty/) tabs, layouts, and the coding agent
 sessions running in them.
 
