@@ -36,11 +36,11 @@ session in its own pane, with the same flags it was started with.
 ## Install
 
 ```bash
-cargo install tabmux
-tabmux timer install        # save every hour
+brew install moaazsidat/tap/tabmux    # or: cargo install tabmux
+tabmux timer install                  # save every hour
 ```
 
-Prebuilt binaries for Linux and macOS are on the
+Prebuilt binaries for Linux and macOS are also on the
 [releases page](https://github.com/moaazsidat/tabmux/releases).
 
 The timer is a systemd user timer on Linux and a launchd agent on macOS. Installing it replaces
